@@ -6,6 +6,8 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
     ["FEED", "PHOTO"].includes(product.code) && product.unitPriceAmount > 0,
   );
   const [code, setCode] = React.useState("");
+  const [name, setName] = React.useState("");
+  const [price, setPrice] = React.useState("");
   const [quantity, setQuantity] = React.useState("1");
   const [method, setMethod] = React.useState("CASH");
   const [pending, setPending] = React.useState(null);
@@ -14,7 +16,12 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
   const submitting = React.useRef(false);
   const current = list.find((product) => product.code === code);
   const units = Number(quantity);
-  const valid = Boolean(current && Number.isInteger(units) && units > 0 && units <= 100);
+  const manual = code === "BALABAS";
+  const priceText = price.trim().replace(",", ".");
+  const unitPrice = manual
+    ? (/^\d{1,7}(?:\.\d{1,2})?$/.test(priceText) ? Math.round(Number(priceText) * 100) : 0)
+    : current?.unitPriceAmount;
+  const valid = Boolean((current || (manual && name.trim() && unitPrice > 0)) && unitPrice * units <= 2147483647 && Number.isInteger(units) && units > 0 && units <= 100);
   const quantityLocked = Boolean(pending) || busy;
   const stepStyle = { width: "100%", minHeight: 48, padding: 0, fontSize: 23, lineHeight: 1 };
   function changeQuantity(delta) {
@@ -28,10 +35,14 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
   React.useEffect(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
-      if (saved?.shiftId === shiftId && saved.id && ["FEED_SALE", "PHOTO_SALE"].includes(saved.kind)) {
-        setCode(saved.kind === "FEED_SALE" ? "FEED" : "PHOTO");
+      if (saved?.shiftId === shiftId && saved.id && ["FEED_SALE", "PHOTO_SALE", "BALABAS_SALE"].includes(saved.kind)) {
+        setCode(saved.kind.replace("_SALE", ""));
+        if (saved.kind === "BALABAS_SALE") {
+          setName(saved.person);
+          setPrice(String(saved.amountKopecks / saved.quantity / 100));
+        }
         setQuantity(String(saved.quantity));
-        setMethod(saved.method);
+        setMethod(saved.note === "Перевод" ? "TRANSFER" : saved.method);
         setPending(saved);
       }
     } catch {}
@@ -43,12 +54,12 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
     const sale = pending ?? {
       id: crypto.randomUUID(),
       shiftId,
-      kind: code === "FEED" ? "FEED_SALE" : "PHOTO_SALE",
-      amountKopecks: current.unitPriceAmount * units,
+      kind: code + "_SALE",
+      amountKopecks: unitPrice * units,
       quantity: units,
-      method,
-      person: "",
-      note: "Продажа без билета",
+      method: method === "TRANSFER" ? "CARD" : method,
+      person: manual ? name.trim() : "",
+      note: manual ? ({ CASH: "Наличные", CARD: "Карта", TRANSFER: "Перевод" })[method] : "Продажа без билета",
     };
     const clearPending = () => {
       try { sessionStorage.removeItem(storageKey); } catch {}
@@ -74,6 +85,8 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
       }
       clearPending();
       setCode("");
+      setName("");
+      setPrice("");
       setQuantity("1");
       setMessage({ ok: true, text: "Продажа сохранена в отчёте смены." });
       Promise.resolve().then(refreshShift).catch(() => {});
@@ -86,26 +99,34 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
   }
 
   return jsx.jsxs("section", {
-    "aria-label": "Корм и фото без билета",
+    "aria-label": "Продажа без билета",
     className: "cashier-ops-card no-print",
     style: { padding: 16, marginBottom: 16, background: "#eef4eb", borderRadius: 16, border: "1px solid #c7d7c1" },
     children: [
-      h("h2", { className: "font-display text-xl font-semibold text-forest", children: "Корм и фото без билета" }),
+      h("h2", { className: "font-display text-xl font-semibold text-forest", children: "Продажа без билета" }),
       jsx.jsx("div", {
         className: "cashier-quick-actions",
         style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 },
-        children: list.map((product) => h("button", {
+        children: [...list, { code: "BALABAS" }].map((product) => h("button", {
           type: "button", disabled: Boolean(pending),
           "aria-pressed": code === product.code,
           className: "cashier-btn " + (code === product.code ? "cashier-btn-primary" : "cashier-btn-ghost"),
-          onClick: () => { setCode(product.code); setQuantity("1"); setMessage(null); },
-          children: (product.code === "FEED" ? "Корм" : "Фото") + " · " +
+          onClick: () => { setCode(product.code); setMethod("CASH"); setQuantity("1"); setMessage(null); },
+          children: product.code === "BALABAS" ? "Балабас" : (product.code === "FEED" ? "Корм" : "Фото") + " · " +
             currency.format(product.unitPriceAmount / 100),
         }, product.code)),
       }),
-      (current || pending) ? jsx.jsxs("form", {
+      (current || manual || pending) ? jsx.jsxs("form", {
         onSubmit: submit, style: { display: "grid", gap: 10, marginTop: 12 },
         children: [
+          manual ? jsx.jsxs("label", { children: ["Название товара ", h("input", {
+            value: name, required: true, maxLength: 80, disabled: quantityLocked,
+            onChange: event => setName(event.target.value),
+          })] }) : null,
+          manual ? jsx.jsxs("label", { children: ["Цена за штуку, ₽ ", h("input", {
+            value: price, required: true, inputMode: "decimal", disabled: quantityLocked,
+            onChange: event => setPrice(event.target.value),
+          })] }) : null,
           jsx.jsxs("div", {
             style: { display: "grid", gap: 6, maxWidth: 232 },
             children: [
@@ -162,18 +183,19 @@ function StandaloneExtras({ React, jsx, products, shiftId, refreshShift }) {
               children: [
                 h("option", { value: "CASH", children: "Наличные" }),
                 h("option", { value: "CARD", children: "Карта" }),
+                manual ? h("option", { value: "TRANSFER", children: "Перевод" }) : null,
               ],
             })],
           }),
           h("strong", { children: "К оплате " + currency.format(
-            (pending?.amountKopecks ?? (valid ? current.unitPriceAmount * units : 0)) / 100,
+            (pending?.amountKopecks ?? (valid ? unitPrice * units : 0)) / 100,
           ) }),
           pending && !busy ? h("p", { children: "Статус записи неизвестен. Повтор сохранит ту же продажу." }) : null,
           h("button", {
             type: "submit", disabled: busy || (!valid && !pending),
             className: "cashier-btn cashier-btn-primary",
             children: busy ? "Сохраняю…" : pending ? "Повторить проверку" :
-              method === "CASH" ? "Наличные получены · сохранить" : "Оплата картой подтверждена · сохранить",
+              method === "CASH" ? "Наличные получены · сохранить" : method === "TRANSFER" ? "Перевод получен · сохранить" : "Оплата картой подтверждена · сохранить",
           }),
         ],
       }) : null,
