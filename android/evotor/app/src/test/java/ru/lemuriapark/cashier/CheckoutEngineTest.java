@@ -28,6 +28,44 @@ public final class CheckoutEngineTest {
     private void tick(boolean accepting) throws Exception { engine.tick(crm, device, accepting); }
     private void drain() { while (!callbacks.isEmpty()) callbacks.remove(0).run(); }
 
+    @Test public void diagnosticEndpointNeverLooksLikeReadyCashier() throws Exception {
+        List<String> messages = new ArrayList<>();
+        CheckoutEngine diagnosticEngine = new CheckoutEngine(journal, callbacks::add, messages::add);
+        CheckoutEngine.Remote diagnostic = new CheckoutEngine.Remote() {
+            @Override public JSONObject claim(String claimId) throws Exception {
+                return new JSONObject().put("sale", JSONObject.NULL)
+                        .put("unresolvedRequestId", JSONObject.NULL).put("mode", "CONNECTIVITY_ONLY");
+            }
+            @Override public void report(JSONObject result) { fail("Diagnostic server cannot accept a result"); }
+        };
+        diagnosticEngine.tick(diagnostic, device, true);
+        assertTrue(messages.get(0).contains("Приём продаж здесь не подключён"));
+        assertFalse(messages.get(0).contains("Ожидание заказа"));
+        assertNull(journal.current());
+        assertFalse(journal.hasPendingClaim());
+        assertEquals(0, device.prints);
+        assertEquals(0, device.opens);
+        assertEquals(0, device.dispatches);
+    }
+
+    @Test public void diagnosticsCannotEraseClaimWhoseResponseWasLost() throws Exception {
+        String recoveryId = journal.pendingClaim();
+        List<String> messages = new ArrayList<>();
+        CheckoutEngine diagnosticEngine = new CheckoutEngine(journal, callbacks::add, messages::add);
+        diagnosticEngine.tick(new CheckoutEngine.Remote() {
+            @Override public JSONObject claim(String claimId) throws Exception {
+                assertEquals(recoveryId, claimId);
+                return new JSONObject().put("sale", JSONObject.NULL).put("mode", "CONNECTIVITY_ONLY");
+            }
+            @Override public void report(JSONObject result) { fail("Diagnostic server cannot accept a result"); }
+        }, device, false);
+        assertTrue(journal.hasPendingClaim());
+        assertEquals(recoveryId, journal.pendingClaim());
+        assertTrue(messages.get(0).contains("Сохранён незавершённый запрос"));
+        assertEquals(0, device.prints);
+        assertEquals(0, device.dispatches);
+    }
+
     @Test public void cashCompletesAfterWindowIsGoneAndReceptionPaused() throws Exception {
         crm.sale = payload("CASH");
         tick(true);

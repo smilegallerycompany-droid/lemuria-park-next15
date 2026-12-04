@@ -46,9 +46,19 @@ final class CheckoutEngine {
                 tell("Завершите открытый чек на Эвоторе перед приёмом заказа из CRM.");
                 return;
             }
+            boolean recoveringClaim = journal.hasPendingClaim();
             JSONObject response = crm.claim(journal.pendingClaim());
             JSONObject payload = response.optJSONObject("sale");
             if (payload == null) {
+                if ("CONNECTIVITY_ONLY".equals(response.optString("mode"))) {
+                    // A diagnostics-only server cannot prove that a previously
+                    // lost claim was empty. Preserve its recovery identity.
+                    if (!recoveringClaim) journal.emptyClaim();
+                    tell(recoveringClaim
+                            ? "Подключён сервер проверки связи. Сохранён незавершённый запрос; верните прежнее подключение и выполните сверку."
+                            : "Проверка связи с тестовым сервером пройдена. Приём продаж здесь не подключён.");
+                    return;
+                }
                 journal.emptyClaim();
                 tell(response.isNull("unresolvedRequestId") ? "Ожидание заказа из CRM"
                         : "CRM ждёт сверки предыдущего расчёта. Проверьте Эвотор и терминал оплаты.");

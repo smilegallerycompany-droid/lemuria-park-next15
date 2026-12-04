@@ -15,10 +15,19 @@
   }
   function hide(){panel?.remove();panel=null;}
   async function request(path,body,key){
-    const response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{})});
-    const result=await response.json();
-    if(!response.ok||!result.ok){const error=new Error(result.error?.message||'Ошибка связи с кассой');error.status=response.status;error.code=result.error?.code;throw error;}
-    return result.data;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),15000);
+    try{
+      const response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{})});
+      let result;
+      try{result=await response.json();}catch(cause){
+        if(controller.signal.aborted)throw cause;
+        const error=new Error('Сервер CRM вернул ответ, который приложение кассы не распознало.');
+        error.status=response.status;error.code='INVALID_RESPONSE';throw error;
+      }
+      if(!response.ok||!result.ok){const error=new Error(result.error?.message||'Ошибка связи с кассой');error.status=response.status;error.code=result.error?.code;throw error;}
+      return result.data;
+    }finally{clearTimeout(timeout);}
   }
   async function settle(journal){
     // Persist before POST; a lost response is recovered with the same immutable request.
@@ -42,7 +51,9 @@
         if(!journal.number&&([400,403,422].includes(error.status)||error.code==='PRICE_CHANGED')){
           localStorage.removeItem(storageKey);hide();throw error;
         }
-        show(error.status===401?'Сессия истекла. Войдите в CRM в другой вкладке и вернитесь сюда. Задание сохранено.':'Связь или подтверждение пока отсутствуют. Задание сохранено; повторное списание не запускается.');
+        show(error.status===401?'Сессия истекла. Войдите в CRM в другой вкладке и вернитесь сюда. Задание сохранено.':
+          error.status===404||error.status===405?'CRM не нашла заказ или обработчик оплаты. Проверьте адрес и версию CRM с администратором. Задание сохранено; повторную оплату не запускайте.':
+          'Связь или подтверждение пока отсутствуют. Задание сохранено; повторное списание не запускается.');
       }
       await new Promise(resolve=>setTimeout(resolve,2000));
     }
