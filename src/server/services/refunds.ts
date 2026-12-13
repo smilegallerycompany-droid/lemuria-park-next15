@@ -75,6 +75,8 @@ export async function initiateRefund(params: {
     });
     if (existing) {
       const order = await prisma.order.findUnique({ where: { id: existing.orderId } });
+      if (order?.number !== params.orderNumber)
+        throw new DomainError("IDEMPOTENCY_CONFLICT", "Ключ использован для другого заказа");
       return {
         refund: existing,
         orderStatus: order?.status ?? "PAID",
@@ -111,6 +113,88 @@ export async function initiateRefund(params: {
     return { refund: pending, orderStatus: order.status, provider: "pending" as const };
   }
 
+  // Only test orders matched to a separate register. Reverse each tender once.
+  if (order.manualFiscalKey && !params.ticketPublicIds?.length) {
+    if (
+      env.APP_ENV !== "staging" ||
+      !order.shiftId ||
+      alreadyRefunded ||
+      !order.payments.length ||
+      order.payments.some((p) => p.provider !== "MANUAL" || p.status !== "SUCCEEDED") ||
+      order.payments.reduce((a, p) => a + p.amount, 0) !== order.totalAmount
+    )
+      throw new DomainError("REFUND_NOT_ALLOWED", "Требуется сверка состава заказа");
+    assertTicketsRefundable({ tickets: order.tickets, allowUsed });
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "CashierShift" WHERE id = ${order.shiftId} FOR UPDATE`;
+      const shift = await tx.cashierShift.findUniqueOrThrow({ where: { id: order.shiftId! } });
+      if (shift.status !== "OPEN")
+        throw new DomainError("REFUND_NOT_ALLOWED", "Исходная смена уже закрыта");
+      const claimed = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          status: "PAID",
+          refunds: { none: { status: { in: ["PENDING", "SUCCEEDED", "COMPLETED"] } } },
+        },
+        data: { status: "REFUNDED" },
+      });
+      if (!claimed.count)
+        throw new DomainError("REFUND_NOT_ALLOWED", "Возврат уже оформлен или выполняется");
+      const updated = await tx.ticket.updateMany({
+        where: { orderId: order.id, status: allowUsed ? { in: ["VALID", "USED"] } : "VALID" },
+        data: { status: "REFUNDED" },
+      });
+      if (updated.count !== order.tickets.length)
+        throw new DomainError("REFUND_NOT_ALLOWED", "Статус билета изменился");
+      const refunds: import("@prisma/client").Refund[] = [];
+      for (const p of order.payments) {
+        const refund = await tx.refund.create({
+          data: {
+            orderId: order.id,
+            paymentId: p.id,
+            amount: p.amount,
+            status: "SUCCEEDED",
+            completedAt: new Date(),
+            reason: params.reason,
+            actorId: params.actorId,
+            providerRefundId: "manual-test-" + p.id,
+            idempotencyKey: refunds.length ? undefined : params.idempotencyKey,
+          },
+        });
+        refunds.push(refund);
+        await tx.payment.update({ where: { id: p.id }, data: { status: "REFUNDED" } });
+        if (p.method === "CASH") {
+          await tx.cashOperation.create({
+            data: {
+              shiftId: shift.id,
+              orderId: order.id,
+              userId: params.actorId,
+              type: "REFUND",
+              comment: params.reason,
+              amount: p.amount,
+            },
+          });
+          await tx.cashierShift.update({
+            where: { id: shift.id },
+            data: { cashRefundsAmount: { increment: p.amount } },
+          });
+        }
+      }
+      await recordAuditLog(tx, {
+        actorId: params.actorId,
+        action: "MANUAL_TEST_REFUND",
+        entityType: "Order",
+        entityId: order.id,
+        metadata: { amount: order.totalAmount, shiftId: shift.id },
+      });
+      return {
+        refund: refunds[0],
+        refunds,
+        orderStatus: "REFUNDED" as const,
+        provider: "manual_test" as const,
+      };
+    });
+  }
   const refundedTicketIds = new Set(
     order.refunds
       .filter((r) => isSuccessfulRefundStatus(r.status))
@@ -144,6 +228,11 @@ export async function initiateRefund(params: {
     throw new DomainError("REFUND_AMOUNT_INVALID", "Сумма возврата больше оплаченного");
   }
 
+  if (order.payments.filter((p) => p.status === "SUCCEEDED").length > 1)
+    throw new DomainError(
+      "REFUND_NOT_ALLOWED",
+      "Для смешанного возврата нужна сверка по каждому способу оплаты",
+    );
   const payment = order.payments.find((p) => p.status === "SUCCEEDED") ?? order.payments[0];
   if (!payment) {
     throw new DomainError("ORDER_NOT_PAID", "Нет успешного платежа для возврата");
@@ -307,13 +396,19 @@ async function finalizeSuccessfulRefund(params: {
       where: { orderId: params.orderId, status: { in: ["VALID", "USED"] } },
     });
 
-    const orderStatus = remaining === 0 ? "REFUNDED" : "PAID";
+    const returned = await tx.refund.aggregate({
+      where: { orderId: params.orderId, status: { in: ["SUCCEEDED", "COMPLETED"] } },
+      _sum: { amount: true },
+    });
+    const sale = await tx.order.findUniqueOrThrow({ where: { id: params.orderId } });
+    const full = remaining === 0 && returned._sum.amount === sale.totalAmount;
+    const orderStatus = full ? "REFUNDED" : "PAID";
     await tx.order.update({
       where: { id: params.orderId },
       data: { status: orderStatus },
     });
 
-    if (remaining === 0) {
+    if (full) {
       await tx.payment.update({
         where: { id: params.paymentId },
         data: { status: "REFUNDED" },

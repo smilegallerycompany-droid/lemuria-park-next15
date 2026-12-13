@@ -11,9 +11,7 @@ import { differenceKind, rublesToKopecks } from "./shift-types";
 export function CloseShiftForm() {
   const router = useRouter();
   const { shift, closeShift } = useCashierShift();
-  const [closingCash, setClosingCash] = useState(
-    shift ? String((shift.expectedCashAmount / 100).toFixed(2)) : "",
-  );
+  const [closingCash, setClosingCash] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,12 +82,18 @@ export function CloseShiftForm() {
           <span>− Изъятия</span>
           <b className="tabular-nums">{formatMoneyFromKopecks(shift.cashOut)}</b>
         </li>
+        <li>
+          <span>Корректировки</span>
+          <b>{formatMoneyFromKopecks(shift.adjustmentsAmount)}</b>
+        </li>
         <li className="cashier-close-expected">
           <span>= Ожидается в кассе</span>
           <b className="tabular-nums">{formatMoneyFromKopecks(shift.expectedCashAmount)}</b>
         </li>
       </ul>
-      <p className="cashier-close-hero tabular-nums">{formatMoneyFromKopecks(shift.expectedCashAmount)}</p>
+      <p className="cashier-close-hero tabular-nums">
+        {formatMoneyFromKopecks(shift.expectedCashAmount)}
+      </p>
       <label>
         Фактически в кассе, ₽
         <input

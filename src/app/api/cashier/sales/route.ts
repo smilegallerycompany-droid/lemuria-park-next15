@@ -1,3 +1,4 @@
+import { manualMode } from "@/server/services/manual-register";
 import { apiSuccess, handleApiError, ApiError } from "@/lib/api/response";
 import { cashierSaleSchema } from "@/lib/validation/cashier";
 import { requireCashier } from "@/server/auth/cashier-session";
@@ -7,6 +8,7 @@ export async function POST(req: Request) {
   try {
     const user = await requireCashier();
 
+    if (manualMode()) throw new ApiError("CONFLICT", "Используйте ручную сверку", 409);
     const json = await req.json().catch(() => {
       throw new ApiError("VALIDATION_ERROR", "Некорректный JSON в теле запроса", 400);
     });

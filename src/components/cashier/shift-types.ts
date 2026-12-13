@@ -1,11 +1,4 @@
-export type CashOpType =
-  | "OPENING"
-  | "SALE"
-  | "REFUND"
-  | "IN"
-  | "OUT"
-  | "CLOSING"
-  | "ADJUSTMENT";
+export type CashOpType = "OPENING" | "SALE" | "REFUND" | "IN" | "OUT" | "CLOSING" | "ADJUSTMENT";
 
 export type ShiftOperation = {
   id: string;
@@ -19,6 +12,18 @@ export type ShiftOperation = {
 };
 
 export type ShiftDto = {
+  registerShift?: string | null;
+  receiptRows?: {
+    number: string;
+    fd: string;
+    status: string;
+    total: number;
+    cash: number;
+    card: number;
+    lines: { name: string; quantity: number; amount: number }[];
+  }[];
+  cardRefunds?: number;
+  separateOnline?: number;
   id: string;
   publicId: string;
   status: string;
@@ -33,7 +38,7 @@ export type ShiftDto = {
   ticketsCount: number;
   notes: string | null;
   closeReason: string | null;
-  location: { id: string; name: string; city: string };
+  location: { timezone?: string; id: string; name: string; city: string };
   user: { id?: string; name: string; email?: string };
   expectedCashAmount: number;
   currentCashBalance: number;
@@ -52,20 +57,26 @@ export type ShiftPayload = {
   lastClosed: ShiftDto | null;
 };
 
-export type LocationRow = { id: string; name: string; city: string };
+export type LocationRow = { timezone?: string; id: string; name: string; city: string };
 
 export function rublesToKopecks(raw: string): number {
+  if (!/^\d{1,8}([.,]\d{1,2})?$/.test(raw.trim())) return NaN;
   const rub = Number(raw.replace(",", ".").replace(/\s/g, ""));
   if (!Number.isFinite(rub) || rub < 0) return NaN;
   return Math.round(rub * 100);
 }
 
-export function formatShiftTime(iso: string) {
-  return new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+export function formatShiftTime(iso: string, timeZone?: string) {
+  return new Date(iso).toLocaleTimeString("ru-RU", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-export function formatShiftDateTime(iso: string) {
+export function formatShiftDateTime(iso: string, timeZone?: string) {
   return new Date(iso).toLocaleString("ru-RU", {
+    timeZone,
     day: "2-digit",
     month: "2-digit",
     year: "numeric",

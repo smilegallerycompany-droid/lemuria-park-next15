@@ -18,8 +18,17 @@ type Ctx = {
   sheet: Sheet;
   setSheet: (sheet: Sheet) => void;
   reload: () => Promise<ShiftPayload | null>;
-  openShift: (input: { locationId: string; openingCashAmount: number; notes: string }) => Promise<void>;
-  closeShift: (input: { closingCashAmount: number; notes: string }) => Promise<ShiftDto>;
+  openShift: (input: {
+    locationId: string;
+    openingCashAmount: number;
+    notes: string;
+    registerShift?: string;
+  }) => Promise<void>;
+  closeShift: (input: {
+    closingCashAmount: number;
+    notes: string;
+    registerShift?: string;
+  }) => Promise<ShiftDto>;
   cashMove: (type: "IN" | "OUT", amountKopecks: number, comment: string) => Promise<void>;
   clearError: () => void;
 };
@@ -93,11 +102,17 @@ export function CashierShiftProvider({ children }: { children: React.ReactNode }
   }, [toast]);
 
   const openShift = useCallback(
-    async (input: { locationId: string; openingCashAmount: number; notes: string }) => {
+    async (input: {
+      locationId: string;
+      openingCashAmount: number;
+      notes: string;
+      registerShift?: string;
+    }) => {
       setError(null);
       await apiPost("/api/cashier/shift", {
         locationId: input.locationId,
         openingCashAmount: input.openingCashAmount,
+        registerShift: input.registerShift,
         notes: input.notes || null,
       });
       await reload();
@@ -107,15 +122,12 @@ export function CashierShiftProvider({ children }: { children: React.ReactNode }
   );
 
   const closeShift = useCallback(
-    async (input: { closingCashAmount: number; notes: string }) => {
+    async (input: { closingCashAmount: number; notes: string; registerShift?: string }) => {
       setError(null);
-      const result = await apiPatch<{ report?: ShiftDto; shift: ShiftDto }>(
-        "/api/cashier/shift",
-        {
-          closingCashAmount: input.closingCashAmount,
-          notes: input.notes || null,
-        },
-      );
+      const result = await apiPatch<{ report?: ShiftDto; shift: ShiftDto }>("/api/cashier/shift", {
+        closingCashAmount: input.closingCashAmount,
+        notes: input.notes || null,
+      });
       const report = result.report ?? result.shift;
       setShift(null);
       setLastClosed(report);
@@ -130,7 +142,11 @@ export function CashierShiftProvider({ children }: { children: React.ReactNode }
       await apiPost("/api/cashier/shift/cash", { type, amount: amountKopecks, comment });
       await reload();
       setSheet(null);
-      setToast(type === "IN" ? `Внесено ${formatMoneyFromKopecks(amountKopecks)}` : `Изъято ${formatMoneyFromKopecks(amountKopecks)}`);
+      setToast(
+        type === "IN"
+          ? `Внесено ${formatMoneyFromKopecks(amountKopecks)}`
+          : `Изъято ${formatMoneyFromKopecks(amountKopecks)}`,
+      );
     },
     [reload],
   );
@@ -151,7 +167,19 @@ export function CashierShiftProvider({ children }: { children: React.ReactNode }
       cashMove,
       clearError: () => setError(null),
     }),
-    [loading, error, shift, lastClosed, locations, toast, sheet, reload, openShift, closeShift, cashMove],
+    [
+      loading,
+      error,
+      shift,
+      lastClosed,
+      locations,
+      toast,
+      sheet,
+      reload,
+      openShift,
+      closeShift,
+      cashMove,
+    ],
   );
 
   return <CashierShiftContext.Provider value={value}>{children}</CashierShiftContext.Provider>;

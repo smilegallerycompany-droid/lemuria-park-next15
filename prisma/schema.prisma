@@ -401,6 +401,10 @@ model ReservationItem {
 // ---------------------------------------------------------------------------
 
 model Order {
+  manualLines Json?
+  manualPaidAt DateTime?
+  manualFiscalKey String? @unique
+  manualFiscalSign String?
   id                     String        @id @default(cuid())
   /// Safe, human-friendly identifier to show the customer (e.g. "LP-000123").
   number                 String        @unique
@@ -584,6 +588,7 @@ model PrintLog {
 // ---------------------------------------------------------------------------
 
 model CashierShift {
+  registerShift String? @unique
   id                   String             @id @default(cuid())
   publicId             String             @unique @default(cuid())
   userId               String

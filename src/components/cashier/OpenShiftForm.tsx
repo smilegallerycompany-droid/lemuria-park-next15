@@ -6,7 +6,9 @@ import { getCashierMe } from "@/lib/api/cashier";
 import { useCashierShift } from "./CashierShiftProvider";
 import { rublesToKopecks } from "./shift-types";
 
-export function OpenShiftForm() {
+export function OpenShiftForm({ manual = false }: { manual?: boolean } = {}) {
+  const [serial, setSerial] = useState("");
+  const [register, setRegister] = useState("");
   const { locations, openShift, error, clearError, loading } = useCashierShift();
   const [cashierName, setCashierName] = useState("Кассир");
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
@@ -17,6 +19,7 @@ export function OpenShiftForm() {
 
   const loc = locationId || locations[0]?.id || "";
   const today = new Date().toLocaleDateString("ru-RU", {
+    timeZone: locations.find((l) => l.id === loc)?.timezone,
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -46,7 +49,12 @@ export function OpenShiftForm() {
     setLocalError(null);
     clearError();
     try {
-      await openShift({ locationId: loc, openingCashAmount: kopecks, notes });
+      await openShift({
+        locationId: loc,
+        openingCashAmount: kopecks,
+        notes,
+        registerShift: manual ? serial + ":" + register : undefined,
+      });
     } catch (err) {
       setLocalError(err instanceof ApiClientError ? err.message : "Не удалось открыть смену");
     } finally {
@@ -57,14 +65,39 @@ export function OpenShiftForm() {
   return (
     <div className="cashier-shift-open" data-testid="open-shift-form">
       <h1>Открыть смену</h1>
-      <p>Перед продажами нужно открыть кассовую смену.</p>
+      {manual ? (
+        <>
+          <p>
+            CRM не видит устройство. Если смена на кассе открыта, не открывайте её повторно. Введите
+            данные из отчёта об открытии и остаток до первой продажи.
+          </p>
+          <label>
+            Номер ФН
+            <input inputMode="numeric" value={serial} onChange={(e) => setSerial(e.target.value)} />
+          </label>
+          <label>
+            Смена устройства
+            <input
+              inputMode="numeric"
+              value={register}
+              onChange={(e) => setRegister(e.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <p>Перед продажами нужно открыть кассовую смену.</p>
+      )}
       {localError || error ? <div className="cashier-error">{localError || error}</div> : null}
       {!loading && locations.length === 0 ? (
         <div className="cashier-error">Не удалось загрузить локации. Обновите страницу.</div>
       ) : null}
       <label>
         Локация
-        <select value={loc} onChange={(e) => setLocationId(e.target.value)} disabled={locations.length === 0}>
+        <select
+          value={loc}
+          onChange={(e) => setLocationId(e.target.value)}
+          disabled={locations.length === 0}
+        >
           {locations.map((l) => (
             <option key={l.id} value={l.id}>
               {l.city} — {l.name}

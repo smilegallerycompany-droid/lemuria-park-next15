@@ -64,8 +64,9 @@ export default function CashierSessionsPage() {
                   </span>
                 </div>
                 <div style={{ color: "rgba(32,53,16,0.65)", fontSize: "0.9rem" }}>
-                  Осталось: {session.remaining}
-                  {session.soldOut ? " · SOLD OUT" : ""}
+                  Свободно {session.remaining}
+                  {session.reserveRemaining ? " · доп. " + session.reserveRemaining : ""}
+                  {session.soldOut && !session.reserveRemaining ? " · Мест нет" : ""}
                 </div>
               </article>
             ))}

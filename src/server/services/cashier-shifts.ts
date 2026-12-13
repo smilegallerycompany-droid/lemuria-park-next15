@@ -8,11 +8,7 @@ import {
 } from "@/server/domain/shift.domain";
 import type { CashOperationType, PaymentMethod } from "@prisma/client";
 
-export async function getOpenShiftForCashier(
-  db: DbClient,
-  userId: string,
-  locationId?: string,
-) {
+export async function getOpenShiftForCashier(db: DbClient, userId: string, locationId?: string) {
   return db.cashierShift.findFirst({
     where: {
       userId,
@@ -38,6 +34,7 @@ export async function requireOpenShift(db: DbClient, userId: string, locationId:
 export async function openCashierShift(params: {
   userId: string;
   locationId: string;
+  registerShift?: string;
   openingCashAmount: number;
   notes?: string | null;
   ip?: string | null;
@@ -55,10 +52,22 @@ export async function openCashierShift(params: {
   }
 
   const shift = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${params.userId} FOR UPDATE`;
+    if (await getOpenShiftForCashier(tx, params.userId))
+      throw new DomainError("SHIFT_ALREADY_OPEN", "Обновите страницу для восстановления смены");
+    if (
+      params.registerShift &&
+      (await tx.cashierShift.findUnique({ where: { registerShift: params.registerShift } }))
+    )
+      throw new DomainError(
+        "SHIFT_ALREADY_OPEN",
+        "Смена устройства уже привязана. Проверьте номер и кассира.",
+      );
     const created = await tx.cashierShift.create({
       data: {
         userId: params.userId,
         locationId: params.locationId,
+        registerShift: params.registerShift,
         openingCashAmount: params.openingCashAmount,
         notes: params.notes ?? null,
         status: "OPEN",
@@ -136,6 +145,11 @@ export async function addCashOperation(params: {
   }
 
   const op = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "CashierShift" WHERE id = ${shift.id} FOR UPDATE`;
+    const current = await computeShiftCashSummary(shift.id, tx);
+    if (current.shift.status !== "OPEN") throw new DomainError("SHIFT_NOT_OPEN", "Смена закрыта");
+    if (params.type === "OUT" && !adminCashOverride && params.amount > current.currentCashBalance)
+      throw new DomainError("INSUFFICIENT_CASH_BALANCE", "Обновите остаток наличных");
     const row = await tx.cashOperation.create({
       data: {
         shiftId: shift.id,
@@ -209,11 +223,11 @@ export async function recordSaleOnShift(
   }
 }
 
-export async function computeShiftCashSummary(shiftId: string) {
-  const shift = await prisma.cashierShift.findUniqueOrThrow({
+export async function computeShiftCashSummary(shiftId: string, db: DbClient = prisma) {
+  const shift = await db.cashierShift.findUniqueOrThrow({
     where: { id: shiftId },
     include: {
-      location: { select: { id: true, name: true, city: true } },
+      location: { select: { id: true, name: true, city: true, timezone: true } },
       user: { select: { id: true, name: true, email: true } },
       cashOperations: {
         orderBy: { createdAt: "desc" },
@@ -241,11 +255,41 @@ export async function computeShiftCashSummary(shiftId: string) {
     .filter((o) => o.type === "ADJUSTMENT")
     .reduce((s, o) => s + o.amount, 0);
 
-  const cashRefunds = shift.orders.reduce((sum, order) => {
-    const cashPaid = order.payments.some((p) => p.method === "CASH" && p.status === "SUCCEEDED");
-    if (!cashPaid) return sum;
-    return sum + order.refunds.reduce((r, ref) => r + ref.amount, 0);
-  }, 0);
+  // A full refund changes Payment.status to REFUNDED. Use the original tender.
+  const refundsByMethod = (method: PaymentMethod) =>
+    shift.orders.reduce(
+      (sum, order) =>
+        sum +
+        order.refunds.reduce((r, ref) => {
+          const tender =
+            order.payments.find((p) => p.id === ref.paymentId) ??
+            (order.payments.length === 1 ? order.payments[0] : null);
+          return r + (tender?.method === method ? ref.amount : 0);
+        }, 0),
+      0,
+    );
+  const cashRefunds = refundsByMethod("CASH");
+  const cardRefunds = refundsByMethod("CARD_TERMINAL");
+  const separateOnline = await db.payment.aggregate({
+    where: {
+      method: "CARD_ONLINE",
+      status: "SUCCEEDED",
+      updatedAt: { gte: shift.openedAt, lt: shift.closedAt ?? new Date() },
+      order: { source: "ONLINE", locationId: shift.locationId },
+    },
+    _sum: { amount: true },
+  });
+  const receiptRows = shift.orders
+    .filter((o) => o.manualFiscalKey)
+    .map((o) => ({
+      number: o.number,
+      fd: o.manualFiscalKey!.split(":")[1],
+      status: o.status,
+      lines: o.manualLines,
+      total: o.totalAmount,
+      cash: o.payments.find((p) => p.method === "CASH")?.amount ?? 0,
+      card: o.payments.find((p) => p.method === "CARD_TERMINAL")?.amount ?? 0,
+    }));
 
   const ledger = {
     openingCashAmount: shift.openingCashAmount,
@@ -257,13 +301,15 @@ export async function computeShiftCashSummary(shiftId: string) {
   };
   const expected = expectedCashKopecks(ledger);
   const currentCashBalance = currentCashBalanceKopecks(ledger);
-  const salesTotal =
-    shift.cashSalesAmount + shift.cardSalesAmount + shift.onlineSalesAmount;
+  const salesTotal = shift.cashSalesAmount + shift.cardSalesAmount - cashRefunds - cardRefunds;
 
   return {
     shift,
     cashIn,
     cashOut,
+    receiptRows,
+    cardRefunds,
+    separateOnline: separateOnline._sum.amount ?? 0,
     cashRefunds,
     adjustmentsAmount,
     expectedCashAmount: expected,
@@ -302,6 +348,10 @@ export function serializeOpenShiftDto(
 ) {
   const { shift } = summary;
   return {
+    registerShift: shift.registerShift,
+    receiptRows: summary.receiptRows,
+    cardRefunds: summary.cardRefunds,
+    separateOnline: summary.separateOnline,
     id: shift.id,
     publicId: shift.publicId,
     status: shift.status,
@@ -370,11 +420,35 @@ export async function closeCashierShift(params: {
 
   const closed = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "CashierShift" WHERE id = ${shift.id} FOR UPDATE`;
-    const pending = await tx.evotorCheckout.count({ where: { order: { shiftId: shift.id }, state: { in: ["QUEUED", "CLAIMED"] } } });
-    if (pending) throw new DomainError("INVALID_STATUS_TRANSITION", "Дождитесь результата оплаты на Эвоторе перед закрытием смены");
+    const waiting = await tx.order.count({
+      where: { shiftId: shift.id, status: "AWAITING_PAYMENT" },
+    });
+    if (waiting)
+      throw new DomainError(
+        "INVALID_STATUS_TRANSITION",
+        "Есть заказ без подтверждения. Сверьте оплату и чек во вкладке «Продажа».",
+      );
+    const latest = await computeShiftCashSummary(shift.id, tx);
+    if (
+      latest.expectedCashAmount !== summary.expectedCashAmount ||
+      latest.salesTotal !== summary.salesTotal ||
+      latest.shift.status !== "OPEN"
+    )
+      throw new DomainError("INVALID_STATUS_TRANSITION", "Итоги изменились. Обновите смену.");
+    const pending = await tx.evotorCheckout.count({
+      where: { order: { shiftId: shift.id }, state: { in: ["QUEUED", "CLAIMED"] } },
+    });
+    if (pending)
+      throw new DomainError(
+        "INVALID_STATUS_TRANSITION",
+        "Дождитесь результата оплаты на Эвоторе перед закрытием смены",
+      );
     const current = await tx.cashierShift.findUniqueOrThrow({ where: { id: shift.id } });
     if (current.updatedAt.getTime() !== shift.updatedAt.getTime()) {
-      throw new DomainError("INVALID_STATUS_TRANSITION", "Данные смены изменились. Обновите расчёт перед закрытием");
+      throw new DomainError(
+        "INVALID_STATUS_TRANSITION",
+        "Данные смены изменились. Обновите расчёт перед закрытием",
+      );
     }
     const updated = await tx.cashierShift.update({
       where: { id: shift.id },

@@ -71,7 +71,11 @@ export async function listPublicSessions(query: SessionsQuery): Promise<PublicSe
   });
 
   const sessions = candidates.filter(
-    (session) => formatDateInTimezone(session.startsAt, location.timezone) === targetDate,
+    (session) =>
+      formatDateInTimezone(session.startsAt, location.timezone) === targetDate &&
+      (location.slug !== "saratov" ||
+        session.status === "OPEN" ||
+        !["13:00", "17:00"].includes(formatTimeInTimezone(session.startsAt, location.timezone))),
   );
 
   if (sessions.length === 0) {

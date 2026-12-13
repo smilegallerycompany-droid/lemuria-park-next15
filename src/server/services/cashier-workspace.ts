@@ -50,6 +50,9 @@ export async function listCashierSessionsForToday(locationId?: string) {
   const sessions = candidates.filter(
     (session) =>
       isSessionSellableAtCashier(session, now) &&
+      (location.slug !== "saratov" ||
+        session.status === "OPEN" ||
+        !["13:00", "17:00"].includes(formatTimeInTimezone(session.startsAt, location.timezone))) &&
       formatDateInTimezone(session.startsAt, location.timezone) === date,
   );
 
@@ -87,6 +90,23 @@ export async function listCashierSessionsForToday(locationId?: string) {
       timezone: location.timezone,
     },
     date,
+    sessionAnchor:
+      sessions[0]?.publicId ??
+      (
+        await prisma.session.findFirst({
+          where: {
+            locationId: location.id,
+            startsAt: {
+              gte: startOfLocalDateInTimezone(date, location.timezone),
+              lt: new Date(
+                startOfLocalDateInTimezone(date, location.timezone).getTime() + 86400000,
+              ),
+            },
+          },
+          select: { publicId: true },
+        })
+      )?.publicId,
+    duration: location.visitDurationMinutes,
     ticketTypes: ticketTypes.map((ticketType) => {
       const dayType = resolveDayType(now, location.timezone);
       // Prices for "today" — used in the sale panel as a hint; final price is
@@ -117,6 +137,10 @@ export async function listCashierSessionsForToday(locationId?: string) {
           localTime: formatTimeInTimezone(session.startsAt, location.timezone),
           startsAt: session.startsAt.toISOString(),
           endsAt: session.endsAt.toISOString(),
+          reserveRemaining:
+            location.slug === "saratov" && session.capacity === 15
+              ? Math.min(3, Math.max(0, 18 - availability.booked))
+              : 0,
           capacity: availability.capacity,
           sold: availability.booked,
           remaining: availability.available,
@@ -154,9 +178,7 @@ export async function listCashierOrders(
   }
 
   const locationIds =
-    scope?.locationIds === null || scope?.locationIds === undefined
-      ? undefined
-      : scope.locationIds;
+    scope?.locationIds === null || scope?.locationIds === undefined ? undefined : scope.locationIds;
 
   const orders = await orderRepository.listForCashier(prisma, {
     status,

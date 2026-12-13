@@ -174,7 +174,14 @@ export const orderRepository = {
         ? {
             number: { contains: search, mode: "insensitive" },
             ...(params.locationIds ? { session: { locationId: { in: params.locationIds } } } : {}),
-            ...(params.cashierId ? { cashierId: params.cashierId } : {}),
+            ...(params.cashierId
+              ? {
+                  OR: [
+                    { cashierId: params.cashierId },
+                    { source: "ONLINE", number: { equals: search, mode: "insensitive" as const } },
+                  ],
+                }
+              : {}),
           }
         : {
             source: "CASHIER",

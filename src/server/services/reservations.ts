@@ -3,6 +3,7 @@ import { prisma, type DbClient } from "@/lib/db/prisma";
 import { recordAuditLog } from "@/lib/audit";
 import { DomainError } from "@/server/domain/errors";
 import { DOMAIN_CONFIG } from "@/server/domain/config";
+import { formatTimeInTimezone } from "@/lib/datetime";
 import { assertSessionBookable } from "@/server/domain/session.domain";
 import { assertCapacity } from "@/server/domain/availability.domain";
 import {
@@ -100,6 +101,12 @@ async function createReservationInTransaction(
 
   const session = await sessionRepository.findByPublicId(tx, input.sessionPublicId);
   assertSessionBookable(session, now);
+  if (
+    session.location.slug === "saratov" &&
+    session.status !== "OPEN" &&
+    ["13:00", "17:00"].includes(formatTimeInTimezone(session.startsAt, session.location.timezone))
+  )
+    throw new DomainError("SESSION_NOT_AVAILABLE", "Перерыв");
 
   // Explicit row lock on the Session, scoped by its own id (which is itself
   // scoped to a single locationId) — belt-and-suspenders on top of the

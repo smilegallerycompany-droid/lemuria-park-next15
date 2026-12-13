@@ -3,15 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Banknote,
-  CreditCard,
-  Globe,
-  QrCode,
-  RefreshCw,
-  Search,
-  Printer,
-} from "lucide-react";
+import { Banknote, CreditCard, Globe, QrCode, RefreshCw, Search, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -79,8 +71,9 @@ export function CashierWorkspace() {
   const [cashText, setCashText] = useState("");
   const paymentBusy = useRef(false);
   const cashReceived = /^\d{1,7}([.,]\d{1,2})?$/.test(cashText)
-    ? Math.round(Number(cashText.replace(",", ".")) * 100) : null;
-  type Attempt = { key: string; input: Parameters<typeof createCashierSale>[0] };
+    ? Math.round(Number(cashText.replace(",", ".")) * 100)
+    : null;
+  type Attempt = { number?: string; key: string; input: Parameters<typeof createCashierSale>[0] };
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [attemptReady, setAttemptReady] = useState(false);
 
@@ -110,9 +103,8 @@ export function CashierWorkspace() {
         const loadedAt = Date.now();
         return (
           current ??
-          data.sessions.find(
-            (session) => !session.soldOut && Date.parse(session.endsAt) > loadedAt,
-          )?.publicId ??
+          data.sessions.find((session) => !session.soldOut && Date.parse(session.endsAt) > loadedAt)
+            ?.publicId ??
           null
         );
       });
@@ -169,56 +161,110 @@ export function CashierWorkspace() {
       const saved = localStorage.getItem(`evotor-checkout-${user.id}`);
       if (saved) {
         const value = JSON.parse(saved);
-        if (!value || typeof value.key !== "string" || !value.key.trim()) throw new Error("Invalid attempt");
+        if (!value || typeof value.key !== "string" || !value.key.trim())
+          throw new Error("Invalid attempt");
         cashierSaleSchema.parse(value.input);
-        setAttempt(value); setSelling(true); paymentBusy.current = true;
+        setAttempt(value);
+        setSelling(true);
+        paymentBusy.current = true;
       }
     } catch {
       setError("Не удалось восстановить операцию. Проверьте заказ перед новой продажей.");
-      setSelling(true); paymentBusy.current = true;
-    } finally { setAttemptReady(true); }
+      setSelling(true);
+      paymentBusy.current = true;
+    } finally {
+      setAttemptReady(true);
+    }
   }, [user]);
 
   useEffect(() => {
     if (!attempt || !user) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    let number: string | null = null;
+    let number: string | null = attempt.number ?? null;
     let controller: AbortController | null = null;
     async function check() {
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 15000);
       try {
         const order = number
-          ? await apiGet<{ number: string; status: string; totalAmount: number }>(`/api/cashier/sales/status?number=${encodeURIComponent(number)}`, { signal: controller.signal })
+          ? await apiGet<{
+              number: string;
+              status: string;
+              totalAmount: number;
+              evotorCheckout?: { state: string };
+            }>(`/api/cashier/sales/status?number=${encodeURIComponent(number)}`, {
+              signal: controller.signal,
+            })
           : await createCashierSale(attempt!.input, attempt!.key, { signal: controller.signal });
-        number = order.number;
         if (stopped) return;
-        if (order.status === "PAID" || order.status === "CANCELLED") {
+        if (!number) {
+          number = order.number;
+          localStorage.setItem(
+            "evotor-checkout-" + user!.id,
+            JSON.stringify({ ...attempt, number }),
+          );
+        }
+        const state = (order as { evotorCheckout?: { state: string } }).evotorCheckout?.state;
+        if (
+          (order.status === "PAID" && state === "FISCALIZED") ||
+          (order.status === "CANCELLED" && state === "DECLINED")
+        ) {
           localStorage.removeItem(`evotor-checkout-${user!.id}`);
-          setAttempt(null); setSelling(false); paymentBusy.current = false;
+          setAttempt(null);
+          setSelling(false);
+          paymentBusy.current = false;
           if (order.status === "PAID") {
-            setStatusMessage(`Чек оформлен · ${order.number} · ${formatMoneyFromKopecks(order.totalAmount)}`);
-            setQuantities({}); setCashEntry(false); setCashText("");
+            setStatusMessage(
+              `Чек оформлен · ${order.number} · ${formatMoneyFromKopecks(order.totalAmount)}`,
+            );
+            setQuantities({});
+            setCashEntry(false);
+            setCashText("");
           } else setError("Оплата отменена на кассе. Заказ не оплачен.");
-          void refreshSessions(); void refreshOrders(); void reloadShift();
+          void refreshSessions();
+          void refreshOrders();
+          void reloadShift();
           return;
         }
-        setStatusMessage(`Заказ ${order.number}. Ожидаем подтверждение чека от Эвотора.`);
+        setStatusMessage(
+          `Заказ ${order.number}. Подтверждения чека нет. Сверьте операцию на Эвоторе. Не повторяйте оплату.`,
+        );
       } catch (error) {
         if (stopped) return;
-        if (!number && error instanceof ApiClientError &&
-            ["VALIDATION_ERROR", "NOT_CONFIGURED", "SESSION_NOT_AVAILABLE", "SESSION_SOLD_OUT", "INSUFFICIENT_CAPACITY", "SHIFT_NOT_OPEN"].includes(error.code)) {
+        if (
+          !number &&
+          error instanceof ApiClientError &&
+          [
+            "VALIDATION_ERROR",
+            "NOT_CONFIGURED",
+            "SESSION_NOT_AVAILABLE",
+            "SESSION_SOLD_OUT",
+            "INSUFFICIENT_CAPACITY",
+            "SHIFT_NOT_OPEN",
+          ].includes(error.code)
+        ) {
           localStorage.removeItem(`evotor-checkout-${user!.id}`);
-          setAttempt(null); setSelling(false); paymentBusy.current = false;
-          setError(error.message); return;
+          setAttempt(null);
+          setSelling(false);
+          paymentBusy.current = false;
+          setError(error.message);
+          return;
         }
-        setStatusMessage("Проверяем результат операции. Ожидаем связь с кассой.");
-      } finally { clearTimeout(timeout); }
+        setStatusMessage(
+          "Результат неизвестен. Проверьте связь и историю на кассе. Не повторяйте оплату.",
+        );
+      } finally {
+        clearTimeout(timeout);
+      }
       if (!stopped) timer = setTimeout(check, 2500);
     }
     void check();
-    return () => { stopped = true; clearTimeout(timer); controller?.abort(); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
   }, [attempt, user, refreshSessions, refreshOrders, reloadShift]);
 
   const sell = (paymentMethod: "CASH" | "CARD_TERMINAL" | "CARD_ONLINE") => {
@@ -226,15 +272,24 @@ export function CashierWorkspace() {
     if (paymentMethod === "CASH" && (cashReceived === null || cashReceived < totalAmount)) return;
     const input = {
       sessionPublicId: selectedSession.publicId,
-      items: sessionsData!.ticketTypes.map(t => ({ ticketTypeCode: t.code, quantity: quantities[t.code] ?? 0 })).filter(t => t.quantity > 0),
+      items: sessionsData!.ticketTypes
+        .map((t) => ({ ticketTypeCode: t.code, quantity: quantities[t.code] ?? 0 }))
+        .filter((t) => t.quantity > 0),
       paymentMethod,
       ...(paymentMethod === "CASH" ? { cashReceived: cashReceived! } : {}),
     };
     const next = { key: crypto.randomUUID(), input };
-    try { localStorage.setItem(`evotor-checkout-${user.id}`, JSON.stringify(next)); }
-    catch { setError("Разрешите сохранение данных сайта для восстановления оплаты."); return; }
+    try {
+      localStorage.setItem(`evotor-checkout-${user.id}`, JSON.stringify(next));
+    } catch {
+      setError("Разрешите сохранение данных сайта для восстановления оплаты.");
+      return;
+    }
     paymentBusy.current = true;
-    setSelling(true); setError(null); setStatusMessage("Передаём заказ на кассу…"); setAttempt(next);
+    setSelling(true);
+    setError(null);
+    setStatusMessage("Передаём заказ на кассу…");
+    setAttempt(next);
   };
 
   if (bootstrapping || !user) {
@@ -373,9 +428,7 @@ export function CashierWorkspace() {
                 onClick={() => setFilter(value)}
                 className={cn(
                   "rounded-full px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide",
-                  filter === value
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-beige text-forest",
+                  filter === value ? "bg-primary text-primary-foreground" : "bg-beige text-forest",
                 )}
               >
                 {label}
@@ -416,15 +469,23 @@ export function CashierWorkspace() {
           </div>
         </Card>
 
-        <Card variant="soft" className="cashier-ops-card p-5 no-print">
+        <Card variant="soft" className="cashier-ops-card no-print p-5">
           <div className="cashier-quick-actions">
             <Link href="/cashier/scan" className="cashier-btn cashier-btn-orange">
               QR
             </Link>
-            <button type="button" className="cashier-btn cashier-btn-primary" onClick={() => setSheet("in")}>
+            <button
+              type="button"
+              className="cashier-btn cashier-btn-primary"
+              onClick={() => setSheet("in")}
+            >
               Внести
             </button>
-            <button type="button" className="cashier-btn cashier-btn-ghost" onClick={() => setSheet("out")}>
+            <button
+              type="button"
+              className="cashier-btn cashier-btn-ghost"
+              onClick={() => setSheet("out")}
+            >
               Изъять
             </button>
             <Link href="/cashier/shift" className="cashier-btn cashier-btn-ghost">
@@ -467,7 +528,10 @@ export function CashierWorkspace() {
                         className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-beige bg-white/70 p-3"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-extrabold text-forest" title={ticketType.name}>
+                          <p
+                            className="truncate font-extrabold text-forest"
+                            title={ticketType.name}
+                          >
                             {ticketType.name}
                           </p>
                           <p className="text-sm text-muted-foreground">
@@ -492,7 +556,8 @@ export function CashierWorkspace() {
                           min={0}
                           max={Math.max(
                             0,
-                            selectedSession.remaining - (totalQuantity - (quantities[ticketType.code] ?? 0)),
+                            selectedSession.remaining -
+                              (totalQuantity - (quantities[ticketType.code] ?? 0)),
                           )}
                           valueLabel={ticketType.name}
                           decreaseLabel={`Уменьшить: ${ticketType.name}`}
@@ -516,16 +581,31 @@ export function CashierWorkspace() {
                         Выберите хотя бы один билет
                       </p>
                     ) : null}
-                    {cashEntry && <div className="rounded-xl border p-4">
-                      <label htmlFor="cash-received">Получено наличными, ₽</label>
-                      <Input id="cash-received" inputMode="decimal" value={cashText}
-                        disabled={selling} onChange={e => setCashText(e.target.value)} />
-                      <p aria-live="polite">{cashReceived === null ? "Введите сумму" : cashReceived < totalAmount
-                        ? `Не хватает ${formatMoneyFromKopecks(totalAmount - cashReceived)}`
-                        : `Сдача ${formatMoneyFromKopecks(cashReceived - totalAmount)}`}</p>
-                      <Button disabled={!canSell || cashReceived === null || cashReceived < totalAmount}
-                        onClick={() => sell("CASH")}>Пробить чек</Button>
-                    </div>}
+                    {cashEntry && (
+                      <div className="rounded-xl border p-4">
+                        <label htmlFor="cash-received">Получено наличными, ₽</label>
+                        <Input
+                          id="cash-received"
+                          inputMode="decimal"
+                          value={cashText}
+                          disabled={selling}
+                          onChange={(e) => setCashText(e.target.value)}
+                        />
+                        <p aria-live="polite">
+                          {cashReceived === null
+                            ? "Введите сумму"
+                            : cashReceived < totalAmount
+                              ? `Не хватает ${formatMoneyFromKopecks(totalAmount - cashReceived)}`
+                              : `Сдача ${formatMoneyFromKopecks(cashReceived - totalAmount)}`}
+                        </p>
+                        <Button
+                          disabled={!canSell || cashReceived === null || cashReceived < totalAmount}
+                          onClick={() => sell("CASH")}
+                        >
+                          Пробить чек
+                        </Button>
+                      </div>
+                    )}
                     <Button
                       size="lg"
                       className="h-14 text-base"
@@ -607,7 +687,10 @@ function CashierCheckInPanel() {
         <QrCode className="text-forest" aria-hidden />
         <p className="font-extrabold text-forest">Проверка QR</p>
       </div>
-      <form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-stretch" onSubmit={(e) => void onScan(e)}>
+      <form
+        className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-stretch"
+        onSubmit={(e) => void onScan(e)}
+      >
         <Input
           id="cashier-qr-token"
           value={token}

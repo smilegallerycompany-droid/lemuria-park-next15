@@ -14,7 +14,7 @@ export async function GET() {
         ...(scope === null ? {} : { id: { in: scope } }),
       },
       orderBy: { city: "asc" },
-      select: { id: true, name: true, city: true },
+      select: { id: true, name: true, city: true, timezone: true },
     });
 
     return apiSuccess({ locations });

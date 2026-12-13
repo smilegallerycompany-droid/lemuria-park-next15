@@ -6,13 +6,14 @@ import { cashierGate } from "@/server/auth/cashier-entry";
 import "@/styles/internal.css";
 import "./cashier.css";
 
+export const viewport = { themeColor: "#1f6b45" };
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Касса — Лемурия Парк",
   robots: { index: false, follow: false },
   manifest: "/cashier-manifest.webmanifest",
-  themeColor: "#1f6b45",
+
   appleWebApp: {
     capable: true,
     title: "Лемурия Касса",

@@ -1,3 +1,4 @@
+import { manualMode } from "@/server/services/manual-register";
 import { z } from "zod";
 import { apiSuccess, handleApiError, ApiError } from "@/lib/api/response";
 import { requireCashier } from "@/server/auth/cashier-session";
@@ -33,6 +34,10 @@ export async function GET() {
 
 const openSchema = z.object({
   locationId: z.string().min(1),
+  registerShift: z
+    .string()
+    .regex(/^\d{16}:[1-9]\d{0,6}$/)
+    .optional(),
   openingCashAmount: z.number().int().min(0),
   notes: z.string().max(500).optional().nullable(),
 });
@@ -47,7 +52,10 @@ export async function POST(req: Request) {
 
     assertLocationAccess(user, input.locationId);
 
+    if (manualMode() && !input.registerShift)
+      throw new ApiError("VALIDATION_ERROR", "Укажите ФН и смену устройства", 400);
     const shift = await openCashierShift({
+      registerShift: manualMode() ? input.registerShift : undefined,
       userId: user.id,
       locationId: input.locationId,
       openingCashAmount: input.openingCashAmount,

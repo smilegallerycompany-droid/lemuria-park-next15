@@ -47,7 +47,9 @@ export async function queueTicketEmail(params: {
 
   const configured =
     env.EMAIL_PROVIDER === "yandex_postbox" &&
-    Boolean(env.EMAIL_FROM && env.EMAIL_SMTP_HOST && env.EMAIL_SMTP_USER && env.EMAIL_SMTP_PASSWORD);
+    Boolean(
+      env.EMAIL_FROM && env.EMAIL_SMTP_HOST && env.EMAIL_SMTP_USER && env.EMAIL_SMTP_PASSWORD,
+    );
 
   if (!configured) {
     await recordDelivery({
@@ -105,6 +107,7 @@ export async function queueTicketEmail(params: {
   try {
     const res = await fetch(env.EMAIL_API_ENDPOINT, {
       method: "POST",
+      signal: AbortSignal.timeout(10000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${env.EMAIL_API_KEY}`,

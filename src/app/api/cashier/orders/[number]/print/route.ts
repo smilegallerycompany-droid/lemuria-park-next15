@@ -42,7 +42,7 @@ export async function POST(req: Request, context: RouteContext) {
       orderId: order.id,
       actorId: actor.id,
       ticketId: input.ticketId,
-      source: input.source ?? source,
+      source,
       note: input.note,
     });
 

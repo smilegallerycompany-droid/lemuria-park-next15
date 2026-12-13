@@ -12,7 +12,7 @@ export async function GET(_req: Request, { params }: RouteParams) {
   try {
     const { number } = orderNumberParamSchema.parse(await params);
     const order = await getOrderByNumber(number);
-    if (!order) {
+    if (!order || order.source !== "ONLINE") {
       return apiError("ORDER_NOT_FOUND", "Заказ не найден", 404);
     }
     const response = await toOrderDto(order);

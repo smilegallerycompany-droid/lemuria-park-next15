@@ -68,6 +68,8 @@ export default function CashierOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
+  const [delivery, setDelivery] = useState("");
+  const [sending, setSending] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -110,13 +112,15 @@ export default function CashierOrdersPage() {
 
   function onSearchSubmit(event: FormEvent) {
     event.preventDefault();
+    setDetail(null);
+    setDelivery("");
     setSearch(searchInput.trim());
   }
 
   return (
     <>
       <h1 className="cashier-page-title">Заказы</h1>
-      <p className="cashier-page-sub">Список из `/api/cashier/orders` · печать в браузере</p>
+      <p className="cashier-page-sub">Для поиска билета с сайта введите полный номер заказа.</p>
 
       <div className="cashier-filters">
         {FILTERS.map((item) => (
@@ -162,7 +166,10 @@ export default function CashierOrdersPage() {
               type="button"
               className="cashier-order-row"
               style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
-              onClick={() => void openDetail(order.number)}
+              onClick={() => {
+                setDelivery("");
+                void openDetail(order.number);
+              }}
             >
               <div className="cashier-order-head">
                 <span>{order.number}</span>
@@ -182,7 +189,11 @@ export default function CashierOrdersPage() {
         <div className="cashier-panel" style={{ marginTop: "1.25rem" }} id="cashier-order-print">
           <div className="cashier-order-head">
             <strong>{detail.number}</strong>
-            <button type="button" className="cashier-btn cashier-btn-ghost" onClick={() => setDetail(null)}>
+            <button
+              type="button"
+              className="cashier-btn cashier-btn-ghost"
+              onClick={() => setDetail(null)}
+            >
               Закрыть
             </button>
           </div>
@@ -197,11 +208,36 @@ export default function CashierOrdersPage() {
           </p>
           <p style={{ margin: "0.5rem 0", color: "rgba(32,53,16,0.7)" }}>
             {emailStatusLabel(detail.emailDelivery?.status)}
-            {detail.emailDelivery?.errorMessage
-              ? ` · ${detail.emailDelivery.errorMessage}`
-              : ""}
-            {!detail.emailDelivery ? " (честный статус: запись TicketDelivery отсутствует)" : ""}
+            {detail.emailDelivery?.errorMessage ? ` · ${detail.emailDelivery.errorMessage}` : ""}
+            {!detail.emailDelivery ? "" : ""}
           </p>
+          {detail.source === "ONLINE" && detail.status === "PAID" && (
+            <>
+              <button
+                type="button"
+                className="cashier-btn cashier-btn-ghost"
+                disabled={sending}
+                onClick={async () => {
+                  setSending(true);
+                  try {
+                    const response = await apiPost<{ message: string }>(
+                      "/api/cashier/orders/" + encodeURIComponent(detail.number) + "/resend",
+                      {},
+                    );
+                    setDelivery(response.message);
+                    await openDetail(detail.number);
+                  } catch (e) {
+                    setDelivery(e instanceof Error ? e.message : "Не удалось отправить письмо");
+                  } finally {
+                    setSending(false);
+                  }
+                }}
+              >
+                Отправить билет повторно
+              </button>
+              <p role="status">{delivery}</p>
+            </>
+          )}
           <ul style={{ margin: "0.75rem 0", paddingLeft: "1.1rem" }}>
             {detail.items.map((item) => (
               <li key={`${item.ticketTypeName}-${item.quantity}`}>
@@ -217,7 +253,11 @@ export default function CashierOrdersPage() {
               </li>
             ))}
           </ul>
-          <button type="button" className="cashier-btn cashier-btn-primary" onClick={() => void printOrder()}>
+          <button
+            type="button"
+            className="cashier-btn cashier-btn-primary"
+            onClick={() => void printOrder()}
+          >
             Печать
           </button>
         </div>

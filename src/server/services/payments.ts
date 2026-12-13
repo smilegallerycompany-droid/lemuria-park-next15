@@ -21,6 +21,8 @@ export type OnlinePaymentStart = {
  * If ЮKassa credentials are missing, returns configured:false — never fakes success.
  */
 export async function startOnlinePayment(order: OrderWithItems): Promise<OnlinePaymentStart> {
+  if (order.source !== "ONLINE")
+    throw new DomainError("ORDER_NOT_PAYABLE", "Кассовый заказ нельзя оплатить на сайте");
   if (order.status !== "AWAITING_PAYMENT") {
     const existing = await prisma.payment.findFirst({
       where: { orderId: order.id },
@@ -122,10 +124,7 @@ export async function applyYooKassaWebhook(payload: unknown): Promise<{ handled:
       event: "PAYMENT_WEBHOOK_INVALID",
       tags: { reason: "NOT_CONFIGURED" },
     });
-    throw new DomainError(
-      "PAYMENT_NOT_CONFIGURED",
-      "ЮKassa не настроена — webhook отклонён",
-    );
+    throw new DomainError("PAYMENT_NOT_CONFIGURED", "ЮKassa не настроена — webhook отклонён");
   }
 
   let update;
@@ -171,10 +170,7 @@ export async function applyYooKassaWebhook(payload: unknown): Promise<{ handled:
   if (typeof provider.fetchPayment === "function") {
     const remote = await provider.fetchPayment(update.providerPaymentId);
     if (remote.status !== "SUCCEEDED") {
-      throw new DomainError(
-        "PAYMENT_WEBHOOK_INVALID",
-        "Платёж не подтверждён у ЮKassa",
-      );
+      throw new DomainError("PAYMENT_WEBHOOK_INVALID", "Платёж не подтверждён у ЮKassa");
     }
   }
 
@@ -216,7 +212,12 @@ export async function settleSucceededPayment(params: {
 }): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.payment.updateMany({
-      where: { id: params.paymentId, status: { not: "SUCCEEDED" } },
+      where: {
+        id: params.paymentId,
+        orderId: params.orderId,
+        method: "CARD_ONLINE",
+        status: "PENDING",
+      },
       data: {
         status: "SUCCEEDED",
         ...(params.payload !== undefined ? { payload: params.payload as object } : {}),
@@ -272,6 +273,8 @@ export async function applyStagingTestPayment(orderNumber: string): Promise<{
   if (!order) {
     throw new DomainError("ORDER_NOT_FOUND", "Заказ не найден");
   }
+  if (order.source !== "ONLINE")
+    throw new DomainError("ORDER_NOT_PAYABLE", "Сверьте заказ на кассе");
   if (order.status === "PAID") {
     await issueTicketsForOrder(order.id);
     return { alreadyPaid: true, orderNumber: order.number };

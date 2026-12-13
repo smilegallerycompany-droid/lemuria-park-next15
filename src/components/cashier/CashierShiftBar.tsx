@@ -13,7 +13,7 @@ export function CashierShiftBar() {
     return (
       <div className="cashier-shift-strip cashier-shift-strip-idle">
         <div>
-          <strong>Смена не открыта</strong>
+          <strong>Смена CRM не открыта</strong>
           <span>Продажи недоступны, пока смена закрыта</span>
         </div>
         <Link href="/cashier" className="cashier-btn cashier-btn-primary cashier-shift-strip-btn">
@@ -23,7 +23,7 @@ export function CashierShiftBar() {
     );
   }
 
-  const opened = formatShiftTime(shift.openedAt);
+  const opened = formatShiftTime(shift.openedAt, shift.location.timezone);
   const sales = shift.salesTotal;
 
   return (
@@ -49,7 +49,10 @@ export function CashierShiftBar() {
             <b className="tabular-nums">{shift.ordersCount}</b>
           </div>
         </div>
-        <Link href="/cashier/shift" className="cashier-btn cashier-btn-ghost cashier-shift-strip-btn">
+        <Link
+          href="/cashier/shift"
+          className="cashier-btn cashier-btn-ghost cashier-shift-strip-btn"
+        >
           Смена
         </Link>
       </div>

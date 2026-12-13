@@ -8,6 +8,7 @@ export interface CashierUser {
 }
 
 export interface CashierSessionCard {
+  reserveRemaining?: number;
   publicId: string;
   localTime: string;
   startsAt: string;

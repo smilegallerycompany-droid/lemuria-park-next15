@@ -15,7 +15,9 @@ export function ShiftReportView({
   const kind = differenceKind(diff);
   const durationMin =
     report.closedAt != null
-      ? Math.round((new Date(report.closedAt).getTime() - new Date(report.openedAt).getTime()) / 60000)
+      ? Math.round(
+          (new Date(report.closedAt).getTime() - new Date(report.openedAt).getTime()) / 60000,
+        )
       : null;
 
   return (
@@ -38,11 +40,13 @@ export function ShiftReportView({
         </div>
         <div>
           <dt>Открыта</dt>
-          <dd>{formatShiftDateTime(report.openedAt)}</dd>
+          <dd>{formatShiftDateTime(report.openedAt, report.location.timezone)}</dd>
         </div>
         <div>
           <dt>Закрыта</dt>
-          <dd>{report.closedAt ? formatShiftDateTime(report.closedAt) : "—"}</dd>
+          <dd>
+            {report.closedAt ? formatShiftDateTime(report.closedAt, report.location.timezone) : "—"}
+          </dd>
         </div>
         {durationMin != null ? (
           <div>
@@ -51,7 +55,7 @@ export function ShiftReportView({
           </div>
         ) : null}
         <div>
-          <dt>Продажи</dt>
+          <dt>Итого на точке после возвратов</dt>
           <dd className="tabular-nums">{formatMoneyFromKopecks(report.salesTotal)}</dd>
         </div>
         <div>
@@ -63,17 +67,33 @@ export function ShiftReportView({
           <dd className="tabular-nums">{formatMoneyFromKopecks(report.cardSalesAmount)}</dd>
         </div>
         <div>
-          <dt>Онлайн</dt>
-          <dd className="tabular-nums">{formatMoneyFromKopecks(report.onlineSalesAmount)}</dd>
+          <dt>Сайт за время смены · отдельно</dt>
+          <dd className="tabular-nums">
+            {formatMoneyFromKopecks(report.separateOnline ?? report.onlineSalesAmount)}
+          </dd>
         </div>
         <div>
-          <dt>Возвраты (cash)</dt>
+          <dt>Возвраты наличными</dt>
           <dd className="tabular-nums">{formatMoneyFromKopecks(report.cashRefunds)}</dd>
         </div>
         <div>
           <dt>Билеты / заказы</dt>
           <dd>
             {report.ticketsCount} / {report.ordersCount}
+          </dd>
+        </div>
+        <div>
+          <dt>Возвраты на карту</dt>
+          <dd>{formatMoneyFromKopecks(report.cardRefunds ?? 0)}</dd>
+        </div>
+        <div>
+          <dt>Остаток на начало</dt>
+          <dd>{formatMoneyFromKopecks(report.openingCashAmount)}</dd>
+        </div>
+        <div>
+          <dt>Внесения − изъятия + корректировки</dt>
+          <dd>
+            {formatMoneyFromKopecks(report.cashIn - report.cashOut + report.adjustmentsAmount)}
           </dd>
         </div>
         <div>
@@ -90,7 +110,7 @@ export function ShiftReportView({
         </div>
         <div>
           <dt>Расхождение</dt>
-          <dd className={`tabular-nums diff ${kind}`}>
+          <dd className={`diff tabular-nums ${kind}`}>
             {formatMoneyFromKopecks(diff)}
             {kind === "ok" ? " · нет" : kind === "shortage" ? " · недостача" : " · излишек"}
           </dd>
@@ -108,12 +128,31 @@ export function ShiftReportView({
           </div>
         ) : null}
       </dl>
+      {report.receiptRows?.map((r) => (
+        <section className="cashier-panel" key={r.number}>
+          <strong>
+            {r.number} · ФД {r.fd} {r.status === "REFUNDED" ? "· Возврат" : ""}
+          </strong>
+          {r.lines.map((l, i) => (
+            <p key={i}>
+              {l.name} × {l.quantity} — {formatMoneyFromKopecks(l.amount)}
+            </p>
+          ))}
+          <p>
+            Наличными {formatMoneyFromKopecks(r.cash)} · По карте {formatMoneyFromKopecks(r.card)}
+          </p>
+        </section>
+      ))}
       <p className="shift-print-footer">
         Сформировано {new Date().toLocaleString("ru-RU")} · {report.publicId}
       </p>
       {showActions ? (
         <div className="cashier-actions-row no-print">
-          <button type="button" className="cashier-btn cashier-btn-primary" onClick={() => window.print()}>
+          <button
+            type="button"
+            className="cashier-btn cashier-btn-primary"
+            onClick={() => window.print()}
+          >
             Распечатать отчёт
           </button>
           <Link href="/cashier" className="cashier-btn cashier-btn-ghost">
