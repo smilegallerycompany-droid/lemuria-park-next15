@@ -107,8 +107,8 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private boolean hasJournal() {
-        try { return journal.current() != null || journal.hasPendingClaim(); }
+    private boolean hasActiveSale() {
+        try { return journal.current() != null; }
         catch (Exception unreadable) { return true; }
     }
 
@@ -116,7 +116,7 @@ public final class MainActivity extends Activity {
         if (destroyed) return;
         accepting = settings.getBoolean("accepting", false);
         toggle.setText(accepting ? "Приостановить приём" : "Принимать заказы");
-        setup.setEnabled(!accepting && service != null && !service.isBusy() && !hasJournal());
+        setup.setEnabled(!accepting && service != null && !service.isBusy() && !hasActiveSale());
         if (service != null) status.setText(service.status());
         ui.removeCallbacks(refresh);
         ui.postDelayed(refresh, 500);
@@ -139,7 +139,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasJournal()) return;
+        if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasActiveSale()) return;
+        final boolean tokenOnly = journal.hasPendingClaim();
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         EditText url = field(form, "HTTPS-адрес API", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -169,13 +170,24 @@ public final class MainActivity extends Activity {
             }).show();
         });
         form.addView(bank);
+        // A failed/lost claim keeps its durable identity. Repair credentials on
+        // the SAME endpoint without changing the receipt mapping or bank.
+        if (tokenOnly) {
+            TextView repair = new TextView(this);
+            repair.setText("Восстановление подключения: измените только токен. Незавершённый запрос сохранён.");
+            form.addView(repair);
+            url.setEnabled(false);
+            products.setEnabled(false);
+            catalog.setEnabled(false);
+            bank.setEnabled(false);
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Подключение к CRM").setView(scroll)
                 .setNegativeButton("Назад", null).setPositiveButton("Сохранить", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
-                if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasJournal())
+                if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasActiveSale())
                     throw new IllegalStateException("Дождитесь завершения расчёта");
                 String endpoint = url.getText().toString().trim();
                 String secret = token.getText().toString().trim();
@@ -183,13 +195,19 @@ public final class MainActivity extends Activity {
                     secret = settings.getString("token", "");
                 }
                 String mappings = products.getText().toString();
+                if (tokenOnly || journal.hasPendingClaim()) {
+                    ConnectionRepair.requireSameDestination(endpoint, mappings, selectedBank[0],
+                            settings.getString("url", DEFAULT_URL), settings.getString("products", ""),
+                            settings.getString("cardPerformer", ""));
+                }
                 new CrmClient(endpoint, secret);
                 readProducts(mappings);
                 if (!settings.edit().putString("url", endpoint).putString("token", secret)
                         .putString("products", mappings).putString("cardPerformer", selectedBank[0]).commit()) throw new IllegalStateException("Настройки не сохранены");
                 dialog.dismiss();
             } catch (Exception invalid) {
-                products.setError(invalid.getLocalizedMessage());
+                if (tokenOnly) token.setError(invalid.getLocalizedMessage());
+                else products.setError(invalid.getLocalizedMessage());
             }
         }));
         dialog.show();
