@@ -61,7 +61,7 @@ public final class MainActivity extends Activity {
         content.setPadding(padding, padding, padding, padding);
         TextView name = new TextView(this);
         name.setTextSize(24);
-        name.setText(getApplicationInfo().loadLabel(getPackageManager()));
+        name.setText(getApplicationInfo().loadLabel(getPackageManager()) + "\nВерсия " + BuildConfig.VERSION_NAME);
         content.addView(name);
         status = new TextView(this);
         status.setTextSize(17);

@@ -150,7 +150,11 @@ final class EvotorGateway implements CheckoutEngine.Device {
 
     public String currentReceiptId() {
         Receipt.Header current = ReceiptApi.getReceiptHeader(context, Receipt.Type.SELL);
-        return current == null ? null : current.getUuid();
+        if (current == null) return null;
+        // Evotor may keep a header for the empty, zero-ruble sale screen.
+        // A header alone does not mean that another sale is in progress.
+        Receipt receipt = ReceiptApi.getReceipt(context, Receipt.Type.SELL);
+        return OpenReceiptGuard.blockingReceiptId(current, receipt);
     }
 
     public void open(Sale sale, List<PositionAdd> positions, DraftCallback callback) throws Exception {

@@ -51,8 +51,8 @@ android {
         applicationId replacement ? 'ru.lemuriapark.cashier.replacement' : 'ru.lemuriapark.cashier'
         minSdk 23
         targetSdk 28
-        versionCode 4
-        versionName '0.1.3'
+        versionCode 5
+        versionName '0.1.4'
         manifestPlaceholders.evotorAppUuid = appUuid
         manifestPlaceholders.cashierLabel = replacement ? 'Лемурия Парк · тестовая касса' : 'Лемурия Парк · касса'
         buildConfigField 'boolean', 'STAGING_ONLY', replacement.toString()
