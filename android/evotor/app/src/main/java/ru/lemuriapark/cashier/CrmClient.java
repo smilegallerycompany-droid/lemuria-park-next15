@@ -63,6 +63,7 @@ final class CrmClient implements CheckoutEngine.Remote {
             if (status < 200 || status >= 300) {
                 StringBuilder detail = new StringBuilder("HTTP ").append(status)
                         .append(" · POST ").append(endpoint.getHost()).append(PATH);
+                detail.append("\nКлюч запроса: ").append(ConnectionSettings.keyId(token));
                 for (String name : new String[]{"Server", "Allow", "Via", "Content-Type", "x-request-id"}) {
                     String value = connection.getHeaderField(name);
                     if (value == null || value.trim().isEmpty()) continue;

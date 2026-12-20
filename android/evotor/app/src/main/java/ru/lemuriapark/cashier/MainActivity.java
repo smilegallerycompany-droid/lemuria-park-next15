@@ -3,10 +3,13 @@ package ru.lemuriapark.cashier;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.content.ClipboardManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -34,6 +37,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Runnable refresh = this::refreshStatus;
     private CheckoutService service;
+    private CheckoutService configurationOwner;
     private boolean bound;
     private final android.content.ServiceConnection connection = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {
@@ -45,6 +49,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences settings;
     private CheckoutJournal journal;
     private TextView status;
+    private TextView keyStatus;
     private Button toggle;
     private Button setup;
     private volatile boolean accepting;
@@ -63,6 +68,9 @@ public final class MainActivity extends Activity {
         name.setTextSize(24);
         name.setText(getApplicationInfo().loadLabel(getPackageManager()) + "\nВерсия " + BuildConfig.VERSION_NAME);
         content.addView(name);
+        keyStatus = new TextView(this);
+        keyStatus.setTextSize(15);
+        content.addView(keyStatus);
         status = new TextView(this);
         status.setTextSize(17);
         status.setText("Касса готова к настройке");
@@ -95,12 +103,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        finishConfiguration(configurationOwner);
         ui.removeCallbacks(refresh);
         if (bound) { unbindService(connection); bound = false; service = null; }
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        finishConfiguration(configurationOwner);
         destroyed = true;
         ui.removeCallbacksAndMessages(null);
         worker.shutdown();
@@ -115,6 +125,7 @@ public final class MainActivity extends Activity {
     private void refreshStatus() {
         if (destroyed) return;
         accepting = settings.getBoolean("accepting", false);
+        keyStatus.setText("Сохранённый ключ: " + ConnectionSettings.keyId(settings.getString("token", "")));
         toggle.setText(accepting ? "Приостановить приём" : "Принимать заказы");
         setup.setEnabled(!accepting && service != null && !service.isBusy() && !hasActiveSale());
         if (service != null) status.setText(service.status());
@@ -140,12 +151,44 @@ public final class MainActivity extends Activity {
 
     private void showSettings() {
         if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasActiveSale()) return;
+        CheckoutService owner = service;
+        if (!owner.beginConfiguration()) return;
+        configurationOwner = owner;
         final boolean tokenOnly = journal.hasPendingClaim();
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         EditText url = field(form, "HTTPS-адрес API", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         url.setText(settings.getString("url", DEFAULT_URL));
         EditText token = field(form, "Токен подключения", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        TextView previousKey = new TextView(this);
+        previousKey.setText("Сейчас сохранён ключ: " + ConnectionSettings.keyId(settings.getString("token", "")));
+        form.addView(previousKey);
+        TextView enteredKey = new TextView(this);
+        enteredKey.setText("Новый ключ пока не введён");
+        form.addView(enteredKey);
+        token.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                String entered = value.toString().trim();
+                enteredKey.setText(entered.isEmpty() ? "Новый ключ пока не введён"
+                        : "Новый ключ: " + ConnectionSettings.keyId(entered) + " · символов: " + entered.length());
+            }
+            @Override public void afterTextChanged(Editable value) {}
+        });
+        Button pasteKey = new Button(this);
+        pasteKey.setText("Вставить ключ из буфера");
+        pasteKey.setOnClickListener(view -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+            CharSequence copied = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+            if (copied == null || copied.toString().trim().isEmpty()) {
+                token.setError("Сначала скопируйте строку ключа из файла");
+                return;
+            }
+            token.setText(copied.toString().trim());
+            token.setSelection(token.length());
+        });
+        form.addView(pasteKey);
         EditText products = field(form, "КОД ПОЗИЦИИ В CRM=UUID КАРТОЧКИ", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         products.setText(settings.getString("products", ""));
         Button catalog = new Button(this);
@@ -185,14 +228,18 @@ public final class MainActivity extends Activity {
         scroll.addView(form);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Подключение к CRM").setView(scroll)
                 .setNegativeButton("Назад", null).setPositiveButton("Сохранить", null).create();
+        dialog.setOnDismissListener(ignored -> finishConfiguration(owner));
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
                 if (settings.getBoolean("accepting", false) || service == null || service.isBusy() || hasActiveSale())
                     throw new IllegalStateException("Дождитесь завершения расчёта");
                 String endpoint = url.getText().toString().trim();
-                String secret = token.getText().toString().trim();
-                if (secret.isEmpty() && endpoint.equals(settings.getString("url", DEFAULT_URL))) {
-                    secret = settings.getString("token", "");
+                String previousToken = settings.getString("token", "");
+                boolean repairing = tokenOnly || journal.hasPendingClaim();
+                String secret = ConnectionSettings.resolveToken(token.getText().toString(), previousToken, repairing);
+                if (token.getText().toString().trim().isEmpty() &&
+                        !endpoint.equals(settings.getString("url", DEFAULT_URL))) {
+                    throw new IllegalArgumentException("При изменении адреса укажите ключ подключения");
                 }
                 String mappings = products.getText().toString();
                 if (tokenOnly || journal.hasPendingClaim()) {
@@ -202,15 +249,25 @@ public final class MainActivity extends Activity {
                 }
                 new CrmClient(endpoint, secret);
                 readProducts(mappings);
-                if (!settings.edit().putString("url", endpoint).putString("token", secret)
-                        .putString("products", mappings).putString("cardPerformer", selectedBank[0]).commit()) throw new IllegalStateException("Настройки не сохранены");
+                String savedId = ConnectionSettings.save(settings, endpoint, secret, mappings, selectedBank[0]);
                 dialog.dismiss();
+                new AlertDialog.Builder(this).setTitle("Настройки сохранены")
+                        .setMessage((secret.equals(previousToken) ? "Ключ остался прежним: " : "Сохранён новый ключ: ")
+                                + savedId + "\nСравните этот отпечаток со значением kid в ответе сервера.")
+                        .setPositiveButton("Понятно", null).show();
             } catch (Exception invalid) {
-                if (tokenOnly) token.setError(invalid.getLocalizedMessage());
-                else products.setError(invalid.getLocalizedMessage());
+                token.setError(invalid.getLocalizedMessage());
+                new AlertDialog.Builder(this).setTitle("Настройки не сохранены")
+                        .setMessage(invalid.getLocalizedMessage()).setPositiveButton("Понятно", null).show();
             }
         }));
         dialog.show();
+    }
+
+    private void finishConfiguration(CheckoutService owner) {
+        if (owner == null) return;
+        if (configurationOwner == owner) configurationOwner = null;
+        owner.endConfiguration();
     }
 
     private EditText field(LinearLayout parent, String hint, int inputType) {

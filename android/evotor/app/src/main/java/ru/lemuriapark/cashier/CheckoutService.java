@@ -32,6 +32,7 @@ public final class CheckoutService extends Service {
     private CheckoutEngine engine;
     private volatile boolean busy;
     private volatile boolean destroyed;
+    private boolean configuring;
     private volatile String message = "Проверяем состояние кассы";
     private String notified;
 
@@ -71,6 +72,24 @@ public final class CheckoutService extends Service {
     boolean isBusy() { return busy; }
     String status() { return message; }
 
+    // Called on the main thread only. A paused, idle terminal may hold a
+    // pending claim identity; suspend its retry timer while editing settings.
+    // An in-flight request or received sale must finish before this can begin.
+    boolean beginConfiguration() {
+        if (destroyed || busy || settings.getBoolean("accepting", false)) return false;
+        try { if (journal.current() != null) return false; }
+        catch (Exception unreadable) { return false; }
+        configuring = true;
+        main.removeCallbacks(poll);
+        return true;
+    }
+
+    void endConfiguration() {
+        configuring = false;
+        main.removeCallbacks(poll);
+        if (!destroyed) main.post(poll);
+    }
+
     private Notification notification() {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent action = PendingIntent.getActivity(this, 0, open,
@@ -99,6 +118,11 @@ public final class CheckoutService extends Service {
 
     private void tick() {
         if (destroyed || busy) return;
+        if (configuring) {
+            main.removeCallbacks(poll);
+            main.postDelayed(poll, 2500);
+            return;
+        }
         if (!settings.getBoolean("accepting", false) && !hasWork()) {
             message = "Приём заказов приостановлен";
             stopForeground(true);
