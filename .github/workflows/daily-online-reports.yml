@@ -176,6 +176,13 @@ jobs:
               if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", report.get("date", "")):
                   raise RuntimeError("INVALID_REPORT_DATE")
               message = format_html(report)
+              # The Saratov exhibition closed on 20 December. Keep late activity visible.
+              activity_fields = ("created_orders", "paid_orders", "paid_amount", "refund_count", "refund_amount")
+              if date.fromisoformat(report["date"]) > date(2026, 12, 20) and not any(
+                  int(report["row"][key]) for key in activity_fields
+              ):
+                  print("REPORT_SKIPPED_EMPTY date=" + report["date"])
+                  return
               targets = [str(ids[0])]
               smm_id = os.environ.get("SMM_REPORT_CHAT_ID", "").strip()
               if smm_id:
